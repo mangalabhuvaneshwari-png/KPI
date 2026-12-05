@@ -1,0 +1,332 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  COMPANY_ADMIN
+  PMO
+  PROJECT_MANAGER
+  TEAM_LEADER
+  DEVELOPER
+  EXECUTIVE
+}
+
+enum ProjectStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  ON_HOLD
+  COMPLETED
+  DELAYED
+}
+
+enum TaskStatus {
+  NOT_STARTED
+  PENDING
+  IN_PROGRESS
+  UNDER_REVIEW
+  COMPLETED
+  BLOCKED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ReportingPeriod {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+enum AlertSeverity {
+  CRITICAL
+  WARNING
+  INFORMATION
+  SUCCESS
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  ROLE_CHANGE
+  CONFIG_CHANGE
+}
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users           User[]
+  projects        Project[]
+  kpiConfigs      KpiConfig[]
+  kpiSnapshots    KpiSnapshot[]
+  alerts          Alert[]
+  auditLogs       AuditLog[]
+  companySettings CompanySettings?
+}
+
+model CompanySettings {
+  id                        String   @id @default(uuid())
+  organizationId            String   @unique
+  currencyCode              String   @default("INR")
+  currencySymbol            String   @default("₹")
+  fiscalYearStartMonth      Int      @default(4)
+  workingHoursPerDay        Decimal  @default(8.0) @db.Decimal(4, 2)
+  deadlineWarningDays       Int      @default(14)
+  budgetUtilizationLimitPct Int      @default(90)
+  scheduleBehindSpi         Decimal  @default(0.90) @db.Decimal(4, 2)
+  testPassRateMinPct        Int      @default(90)
+  defectDensityMax          Decimal  @default(1.20) @db.Decimal(5, 2)
+  csatMinPct                Int      @default(80)
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model User {
+  id             String   @id @default(uuid())
+  organizationId String
+  email          String   @unique
+  name           String
+  passwordHash   String
+  role           UserRole @default(DEVELOPER)
+  title          String?
+  isActive       Boolean  @default(true)
+  lastLoginAt    DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sessions        Session[]
+  managedProjects Project[]       @relation("ProjectManager")
+  memberships     ProjectMember[]
+  assignedTasks   Task[]          @relation("TaskAssignee")
+  taskComments    TaskComment[]   @relation("TaskCommentAuthor")
+  taskHistories   TaskHistory[]   @relation("TaskHistoryActor")
+  auditLogs       AuditLog[]      @relation("AuditActor")
+
+  @@index([organizationId, role])
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model Project {
+  id                    String        @id @default(uuid())
+  organizationId        String
+  code                  String
+  name                  String
+  description           String        @default("")
+  managerId             String
+  startDate             DateTime
+  endDate               DateTime
+  priority              Priority      @default(MEDIUM)
+  status                ProjectStatus @default(NOT_STARTED)
+  budget                Decimal       @db.Decimal(14, 2)
+  plannedCost           Decimal       @default(0) @db.Decimal(14, 2)
+  actualCost            Decimal       @default(0) @db.Decimal(14, 2)
+  plannedValue          Decimal       @default(0) @db.Decimal(14, 2)
+  earnedValue           Decimal       @default(0) @db.Decimal(14, 2)
+  financialBenefits     Decimal       @default(0) @db.Decimal(14, 2)
+  milestonesTotal       Int           @default(0)
+  milestonesCompleted   Int           @default(0)
+  availableHours        Int           @default(0)
+  overtimeHours         Int           @default(0)
+  employeesAvg          Int           @default(1)
+  employeesLeft         Int           @default(0)
+  storyPointsCompleted  Int           @default(0)
+  softwareSizeKloc      Decimal       @default(0) @db.Decimal(8, 2)
+  defectsTotal          Int           @default(0)
+  defectsFixed          Int           @default(0)
+  defectResolutionHours Int           @default(0)
+  itemsTested           Int           @default(0)
+  itemsPassedFirstTime  Int           @default(0)
+  reworkHours           Int           @default(0)
+  testCasesExecuted     Int           @default(0)
+  testCasesPassed       Int           @default(0)
+  csatResponses         Int           @default(0)
+  csatSatisfied         Int           @default(0)
+  npsPromotersPct       Decimal       @default(0) @db.Decimal(5, 2)
+  npsDetractorsPct      Decimal       @default(0) @db.Decimal(5, 2)
+  requirementsTotal     Int           @default(0)
+  requirementsCompleted Int           @default(0)
+  deliveredSuccessfully Boolean       @default(false)
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  manager      User            @relation("ProjectManager", fields: [managerId], references: [id])
+  members      ProjectMember[]
+  tasks        Task[]
+  snapshots    KpiSnapshot[]
+  alerts       Alert[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, status])
+  @@index([managerId])
+}
+
+model ProjectMember {
+  projectId      String
+  userId         String
+  role           String   @default("Team Member")
+  responsibility String   @default("")
+  allocationPct  Int      @default(100)
+  joinedAt       DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+}
+
+model Task {
+  id             String     @id @default(uuid())
+  projectId      String
+  assigneeId     String?
+  name           String
+  description    String     @default("")
+  startDate      DateTime
+  dueDate        DateTime
+  completionDate DateTime?
+  priority       Priority   @default(MEDIUM)
+  status         TaskStatus @default(NOT_STARTED)
+  completionPct  Int        @default(0)
+  estimatedHours Decimal    @default(0) @db.Decimal(7, 2)
+  actualHours    Decimal    @default(0) @db.Decimal(7, 2)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  project  Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assignee User?         @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  comments TaskComment[]
+  history  TaskHistory[]
+
+  @@index([projectId, status])
+  @@index([assigneeId])
+}
+
+model TaskComment {
+  id        String   @id @default(uuid())
+  taskId    String
+  authorId  String
+  body      String
+  createdAt DateTime @default(now())
+
+  task   Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author User @relation("TaskCommentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+}
+
+model TaskHistory {
+  id        String   @id @default(uuid())
+  taskId    String
+  actorId   String?
+  field     String
+  oldValue  String   @default("")
+  newValue  String   @default("")
+  createdAt DateTime @default(now())
+
+  task  Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actor User? @relation("TaskHistoryActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+}
+
+model KpiConfig {
+  id              String          @id @default(uuid())
+  organizationId  String
+  kpiNumber       Int
+  target          Decimal         @db.Decimal(14, 2)
+  reportingPeriod ReportingPeriod @default(MONTHLY)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, kpiNumber])
+}
+
+model KpiSnapshot {
+  id             String   @id @default(uuid())
+  organizationId String
+  projectId      String?
+  kpiNumber      Int
+  snapshotDate   DateTime
+  value          Decimal? @db.Decimal(14, 4)
+  status         String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project?     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, kpiNumber, snapshotDate])
+}
+
+model Alert {
+  id             String        @id @default(uuid())
+  organizationId String
+  projectId      String?
+  kpiNumber      Int?
+  severity       AlertSeverity
+  category       String
+  title          String
+  message        String
+  isAcknowledged Boolean       @default(false)
+  acknowledgedAt DateTime?
+  createdAt      DateTime      @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project?     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, severity, isAcknowledged])
+}
+
+model AuditLog {
+  id             String      @id @default(uuid())
+  organizationId String
+  actorId        String?
+  action         AuditAction
+  entityType     String
+  entityId       String
+  previousValues Json?
+  updatedValues  Json?
+  ipAddress      String?
+  createdAt      DateTime    @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor        User?        @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, entityType, createdAt])
+  @@index([actorId])
+}
